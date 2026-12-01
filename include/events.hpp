@@ -2,9 +2,43 @@
 
 #include <array>
 #include <cstddef>
+#include <optional>
+#include <string>
+#include <variant>
 
 // Events sent between threads. Use an event for each queue even if its a single variable for ease of development
 // and in case new data needs to be added to the event.
+
+enum class CommandType {
+    LoadOrFilter,
+    Play,
+    Pause,
+    Toggle,
+    Stop,
+    Seek
+};
+
+struct FilterSettings {
+    float volume = 1.0f;
+    float speed = 1.0f;
+    float pitch = 1.0f;
+    float low_pass_hz = 20000.0f;
+    float high_pass_hz = 20.0f;
+};
+
+struct LoadOrFilterData {
+    std::optional<std::string> file_path = std::nullopt;
+    FilterSettings filters{};
+};
+
+struct SeekData {
+    double position_seconds = 0.0;
+};
+
+struct CommandEvent {
+    CommandType type{};
+    std::variant<std::monostate, LoadOrFilterData, SeekData> data{};
+};
 
 constexpr size_t AUDIO_BLOCK_FRAMES = 256;
 
