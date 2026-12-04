@@ -27,7 +27,10 @@ set(SOURCES
 # compile only the audio driver for the host OS
 if(WIN32)
     message(STATUS "Configuring for Windows (WASAPI backend)")
-    list(APPEND SOURCES src/audio_win32.cpp)
+    list(APPEND SOURCES
+        src/audio_win32.cpp
+        tests/test_windows_audio.cpp
+    )
 else()
     message(STATUS "Configuring for Linux (ALSA backend)")
     list(APPEND SOURCES src/audio_linux.cpp)
