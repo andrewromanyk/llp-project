@@ -10,6 +10,10 @@
 #include <thread>
 #include <vector>
 
+#ifdef _WIN32
+int run_windows_audio_test();
+#endif
+
 struct DspTest
 {
     std::string name;
@@ -118,6 +122,9 @@ bool run_test(
 
 int main()
 {
+#ifdef _WIN32
+    return run_windows_audio_test();
+#else
     constexpr uint32_t OUTPUT_SAMPLE_RATE = 48000;
 
     rigtorp::SPSCQueue<CommandEvent> command_queue(8);
@@ -232,4 +239,5 @@ int main()
     std::cout << "====================================\n";
 
     return failed == 0 ? 0 : 1;
+#endif
 }

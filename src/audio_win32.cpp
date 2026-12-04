@@ -115,7 +115,7 @@ void AudioDevice::start(rigtorp::SPSCQueue<AudioEvent>& audio_in_queue, rigtorp:
     // Get audio client from init to stream
     IStream* client_stream = nullptr;
     HRESULT hr = CoMarshalInterThreadInterfaceInStream(
-        IID_IAudioClient,
+        __uuidof(IAudioClient),
         impl_->audio_client,
         &client_stream
     );
