@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
 
-# One release run at a time per branch; a new push cancels the older build.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: true
@@ -38,10 +37,8 @@ jobs:
 
       - name: Build
         run: |
-          cmake -S . -B build/Release \
-            -DCMAKE_TOOLCHAIN_FILE=build/Release/generators/conan_toolchain.cmake \
-            -DCMAKE_BUILD_TYPE=Release
-          cmake --build build/Release -j
+          cmake --preset conan-release
+          cmake --build --preset conan-release -j
 
       - name: Package
         run: |
@@ -82,8 +79,8 @@ jobs:
 
       - name: Build
         run: |
-          cmake -S . -B build/Release "-DCMAKE_TOOLCHAIN_FILE=build/Release/generators/conan_toolchain.cmake" -DCMAKE_BUILD_TYPE=Release
-          cmake --build build/Release --config Release -j
+          cmake --preset conan-release
+          cmake --build --preset conan-release -j
 
       - name: Package
         shell: pwsh
