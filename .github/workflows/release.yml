@@ -80,7 +80,7 @@ jobs:
       - name: Build
         run: |
           cmake --preset conan-default
-          cmake --build --preset conan-default --config Release -j
+          cmake --build --preset conan-release -j
 
       - name: Package
         shell: pwsh
