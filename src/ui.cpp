@@ -24,12 +24,12 @@ constexpr Color green_button{59, 119, 62, 255};
 
 float text_width(const Font& font, const char* value, float size)
 {
-    return MeasureTextEx(font, value, size, 0).x;
+    return MeasureTextEx(font, value, size, size / 10).x;
 }
 
 void draw_text(const Font& font, const char* value, float x, float y, float size, Color color = text)
 {
-    DrawTextEx(font, value, {x, y}, size, 0, color);
+    DrawTextEx(font, value, {x, y}, size, size / 10, color);
 }
 
 bool draw_button(const Font& font, Rectangle bounds, const char* label,

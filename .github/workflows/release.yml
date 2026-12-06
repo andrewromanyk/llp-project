@@ -1,0 +1,104 @@
+name: Releases
+
+on:
+  push:
+    branches: [main]
+
+# One release run at a time per branch; a new push cancels the older build.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  release-linux:
+    name: Build and release (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev zip
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Conan
+        run: pip install conan
+
+      - name: Configure Conan and install dependencies
+        run: |
+          conan profile detect --force
+          conan install . --output-folder=build/Release --build=missing -s build_type=Release
+
+      - name: Build
+        run: |
+          cmake -S . -B build/Release \
+            -DCMAKE_TOOLCHAIN_FILE=build/Release/generators/conan_toolchain.cmake \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/Release -j
+
+      - name: Package
+        run: |
+          mkdir -p package/audios
+          cp build/Release/audio_tool package/
+          cp audios/*.wav package/audios/
+          cp README.md package/
+          cd package
+          zip -r ../audio_tool-linux.zip .
+
+      - name: Replace previous Linux release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete release-linux --yes --cleanup-tag || true
+          gh release create release-linux audio_tool-linux.zip \
+            --title "Linux build" \
+            --notes "Automated Linux build of commit $GITHUB_SHA." \
+            --target "$GITHUB_SHA"
+
+  release-windows:
+    name: Build and release (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Conan
+        run: pip install conan
+
+      - name: Configure Conan and install dependencies
+        run: |
+          conan profile detect --force
+          conan install . --output-folder=build/Release --build=missing -s build_type=Release
+
+      - name: Build
+        run: |
+          cmake -S . -B build/Release -DCMAKE_TOOLCHAIN_FILE=build/Release/generators/conan_toolchain.cmake -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/Release --config Release -j
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path package/audios | Out-Null
+          Copy-Item build/Release/audio_tool.exe package/
+          Copy-Item audios/*.wav package/audios/
+          Copy-Item README.md package/
+          Compress-Archive -Path package/* -DestinationPath audio_tool-windows.zip
+
+      - name: Replace previous Windows release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release delete release-windows --yes --cleanup-tag || true
+          gh release create release-windows audio_tool-windows.zip \
+            --title "Windows build" \
+            --notes "Automated Windows build of commit $GITHUB_SHA." \
+            --target "$GITHUB_SHA"

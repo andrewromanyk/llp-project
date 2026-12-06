@@ -49,6 +49,10 @@ struct DspEngine::Impl
     AudioFrame hp_prev_out{};
     float hp_alpha = 1.0f;
 
+    // Smoothed gain actually applied to samples; chases filters.volume
+    // to remove zipper noise on volume changes.
+    float applied_volume = 1.0f;
+
     bool has_pending_block = false;
     bool finish_after_pending = false;
     AudioEvent pending_block{};
@@ -58,6 +62,7 @@ struct DspEngine::Impl
         low_pass_filter.reset();
         hp_prev_in = {};
         hp_prev_out = {};
+        applied_volume = std::max(0.0f, filters.volume);
     }
 
     void update_filter_coefficients()
@@ -183,15 +188,13 @@ struct DspEngine::Impl
                         ? read_pos / static_cast<double>(source.sample_rate)
                         : 0.0;
                 resampler_ready = configure_resampler(position);
-                has_pending_block = false;
-                finish_after_pending = false;
-                reset_filter_state();
+                // Keep any generated-but-unpushed block: it was produced at a
+                // consistent position, so dropping it would skip audio and click.
             }
             else
             {
-                has_pending_block = false;
-                finish_after_pending = false;
-                reset_filter_state();
+                // Volume or cutoff change only: nothing to reconfigure, the
+                // next generated block picks up the new settings.
             }
             break;
         }
@@ -265,7 +268,7 @@ struct DspEngine::Impl
 
         const double step = static_cast<double>(source.sample_rate) /
                             static_cast<double>(resampler_target_rate);
-        const float volume = std::max(0.0f, filters.volume);
+        const float target_volume = std::max(0.0f, filters.volume);
         size_t output_position = 0;
         bool made_progress = false;
 
@@ -333,7 +336,11 @@ struct DspEngine::Impl
                     right = hp_r;
                 }
 
-                frame = AudioFrame{left * volume, right * volume};
+                // ~3 ms one-pole gain ramp at 48 kHz removes zipper noise.
+                applied_volume += (target_volume - applied_volume) * 0.007f;
+
+                frame = AudioFrame{left * applied_volume,
+                                   right * applied_volume};
                 read_pos += step;
             }
             output_position += output_produced;

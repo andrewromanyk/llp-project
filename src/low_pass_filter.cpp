@@ -2,6 +2,7 @@
 #include "low_pass_filter.hpp"
 
 #include <cmath>
+#include <numbers>
 
 bool LowPassFilter::init(double sample_rate, double cutoff_hz, double q) {
   initialized_ = false;
@@ -11,7 +12,7 @@ bool LowPassFilter::init(double sample_rate, double cutoff_hz, double q) {
     return false;
   }
 
-  constexpr double pi = 3.14;
+  constexpr double pi = std::numbers::pi;
   const double omega = 2.0 * pi * cutoff_hz / sample_rate;
   const double cosine = std::cos(omega);
   const double sine = std::sin(omega);
@@ -24,7 +25,9 @@ bool LowPassFilter::init(double sample_rate, double cutoff_hz, double q) {
   a1_ = (-2.0 * cosine) / a0;
   a2_ = (1.0 - alpha) / a0;
 
-  reset();
+  // Filter state is deliberately preserved so coefficient changes
+  // (e.g. dragging the cutoff slider) stay click-free.
+  // Callers that need a clean state call reset() themselves.
   initialized_ = true;
 
   return true;

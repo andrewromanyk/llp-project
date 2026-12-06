@@ -2,10 +2,48 @@
 #include "wav_decoder.hpp"
 
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <vector>
+
+namespace {
+
+// Converts one little-endian sample to a normalized float in [-1, 1).
+float read_sample(const std::vector<uint8_t> &bytes, size_t offset,
+                  uint16_t bits_per_sample, bool is_float) {
+  if (bits_per_sample == 16) {
+    return static_cast<float>(static_cast<int16_t>(
+               WavDecoder::read_u16(bytes, offset))) /
+           32768.0f;
+  }
+
+  if (bits_per_sample == 24) {
+    uint32_t value = static_cast<uint32_t>(bytes[offset]) |
+                     static_cast<uint32_t>(bytes[offset + 1]) << 8 |
+                     static_cast<uint32_t>(bytes[offset + 2]) << 16;
+
+    // Sign-extend the 24-bit two's complement value.
+    if (value & 0x800000u) {
+      value |= 0xFF000000u;
+    }
+
+    return static_cast<float>(static_cast<int32_t>(value)) / 8388608.0f;
+  }
+
+  const uint32_t raw = WavDecoder::read_u32(bytes, offset);
+
+  if (is_float) {
+    float sample = 0.0f;
+    std::memcpy(&sample, &raw, sizeof(sample));
+    return sample;
+  }
+
+  return static_cast<float>(static_cast<int32_t>(raw)) / 2147483648.0f;
+}
+
+} // namespace
 
 bool WavDecoder::load(const std::string &path, WavData &output) {
   output = {};
@@ -61,6 +99,12 @@ bool WavDecoder::load(const std::string &path, WavData &output) {
       block_align = read_u16(bytes, chunk_data + 12);
       bits_per_sample = read_u16(bytes, chunk_data + 14);
 
+      // WAVE_FORMAT_EXTENSIBLE stores the actual format code
+      // in the first field of the SubFormat GUID.
+      if (format_type == 0xFFFE && chunk_size >= 40) {
+        format_type = read_u16(bytes, chunk_data + 24);
+      }
+
       found_fmt = true;
     } else if (chunk_is(bytes, offset, "data")) {
       data_offset = chunk_data;
@@ -83,22 +127,28 @@ bool WavDecoder::load(const std::string &path, WavData &output) {
     return false;
   }
 
-  if (format_type != 1) {
+  if (format_type != 1 && format_type != 3) {
     std::cerr << "Only uncompressed PCM WAV is supported.\n";
     return false;
   }
+
+  const bool is_float = format_type == 3;
 
   if (channels != 1 && channels != 2) {
     std::cerr << "Only mono and stereo WAV files are supported.\n";
     return false;
   }
 
-  if (bits_per_sample != 16) {
-    std::cerr << "Only 16-bit WAV files are supported.\n";
+  if (bits_per_sample != 16 && bits_per_sample != 24 &&
+      bits_per_sample != 32) {
+    std::cerr << "Only 16, 24 or 32-bit WAV files are supported.\n";
     return false;
   }
 
-  if (sample_rate == 0 || block_align != channels * 2) {
+  const size_t bytes_per_sample = bits_per_sample / 8;
+
+  if (sample_rate == 0 ||
+      block_align != channels * bytes_per_sample) {
     std::cerr << "Invalid WAV sample rate or block alignment.\n";
     return false;
   }
@@ -117,18 +167,15 @@ bool WavDecoder::load(const std::string &path, WavData &output) {
   for (size_t i = 0; i < frame_count; ++i) {
     const size_t sample_offset = data_offset + i * block_align;
 
-    const int16_t left_sample =
-        static_cast<int16_t>(read_u16(bytes, sample_offset));
-
-    int16_t right_sample = left_sample;
+    AudioFrame frame;
+    frame.left = read_sample(bytes, sample_offset, bits_per_sample, is_float);
 
     if (channels == 2) {
-      right_sample = static_cast<int16_t>(read_u16(bytes, sample_offset + 2));
+      frame.right = read_sample(bytes, sample_offset + bytes_per_sample,
+                                bits_per_sample, is_float);
+    } else {
+      frame.right = frame.left;
     }
-
-    AudioFrame frame;
-    frame.left = static_cast<float>(left_sample) / 32768.0f;
-    frame.right = static_cast<float>(right_sample) / 32768.0f;
 
     output.frames.push_back(frame);
   }
