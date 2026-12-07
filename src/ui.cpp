@@ -55,6 +55,7 @@ struct SliderEdit {
     float position;
     bool editing = false;
     bool released = false;
+    bool reset_clicked = false;
 };
 
 SliderEdit draw_slider(float x, float y, float width, float position, Slider slider,
@@ -90,7 +91,8 @@ SliderEdit draw_slider(float x, float y, float width, float position, Slider sli
 
 SliderEdit draw_control(const Font& font, Rectangle card, const char* label, const char* value,
                         float position, Slider slider, std::optional<Slider>& active,
-                        bool enabled, bool bypassed = false)
+                        bool enabled, bool bypassed = false,
+                        bool show_reset = false, bool reset_enabled = false)
 {
     DrawRectangleRounded(card, 0.14f, 8, panel);
     DrawRectangleRoundedLinesEx(card, 0.14f, 8, 1, border);
@@ -100,8 +102,22 @@ SliderEdit draw_control(const Font& font, Rectangle card, const char* label, con
     draw_text(font, label, card.x + 12, card.y + 11, size, bypassed ? muted : text);
     draw_text(font, value, card.x + card.width - 12 - text_width(font, value, size),
               card.y + 11, size, muted);
-    return draw_slider(card.x + 17, card.y + 47, card.width - 34, position, slider,
-                       active, enabled, bypassed);
+
+    constexpr float reset_width = 60;
+    float slider_width = card.width - 34;
+    if (show_reset) {
+        slider_width -= reset_width + 6;
+    }
+
+    SliderEdit edit = draw_slider(card.x + 17, card.y + 47, slider_width, position, slider,
+                                  active, enabled, bypassed);
+    if (show_reset) {
+        const Rectangle reset_bounds{card.x + card.width - 17 - reset_width,
+                                     card.y + 36, reset_width, 22};
+        edit.reset_clicked = draw_button(font, reset_bounds, "Reset", false,
+                                         enabled && reset_enabled);
+    }
+    return edit;
 }
 
 struct LogScale {
@@ -381,8 +397,14 @@ struct AudioUi::Impl {
         }
 
         // DSP links speed and pitch through resampling
+        const bool rate_default = filters.speed == 1.0f && filters.pitch == 1.0f;
         const auto rate = draw_control(font, card(1), "Speed / Pitch", TextFormat("%.2f\xC3\x97", filters.speed),
-                                       rate_scale.position(filters.speed), Slider::rate, active_slider, enabled);
+                                       rate_scale.position(filters.speed), Slider::rate, active_slider, enabled,
+                                       false, true, !rate_default);
+        if (rate.reset_clicked) {
+            set_filter(filters.speed, 1.0f);
+            set_filter(filters.pitch, 1.0f);
+        }
         if (rate.editing) {
             set_filter(filters.speed, std::round(rate_scale.value(rate.position) * 100) / 100);
         }
