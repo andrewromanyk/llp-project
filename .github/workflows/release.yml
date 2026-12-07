@@ -18,18 +18,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev zip libgl-dev libgl1-mesa-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev
+      - name: Install ALSA headers
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Install Conan
-        run: pip install conan
-
-      - name: Configure Conan and install dependencies
+      - name: Install dependencies with Conan
         run: |
+          pip install conan
           conan profile detect --force
           conan install . --build=missing -s build_type=Release \
             -c tools.system.package_manager:mode=install \
@@ -45,7 +39,6 @@ jobs:
           mkdir -p package/audios
           cp build/Release/audio_tool package/
           cp audios/*.wav package/audios/
-          cp README.md package/
           cd package
           zip -r ../audio_tool-linux.zip .
 
@@ -65,15 +58,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Install Conan
-        run: pip install conan
-
-      - name: Configure Conan and install dependencies
+      - name: Install dependencies with Conan
         run: |
+          pip install conan
           conan profile detect --force
           conan install . --build=missing -s build_type=Release
 
@@ -88,7 +75,6 @@ jobs:
           New-Item -ItemType Directory -Force -Path package/audios | Out-Null
           Copy-Item build/Release/audio_tool.exe package/
           Copy-Item audios/*.wav package/audios/
-          Copy-Item README.md package/
           Compress-Archive -Path package/* -DestinationPath audio_tool-windows.zip
 
       - name: Replace previous Windows release
