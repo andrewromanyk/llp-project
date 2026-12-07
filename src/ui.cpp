@@ -49,7 +49,7 @@ bool draw_button(const Font& font, Rectangle bounds, const char* label,
     return hovered && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 }
 
-enum class Slider { seek, volume, rate, low_pass, high_pass };
+enum class Slider { seek, volume, rate, low_pass, high_pass, eq_low, eq_mid, eq_high };
 
 struct SliderEdit {
     float position;
@@ -389,7 +389,6 @@ struct AudioUi::Impl {
         const auto card = [&](int index) {
             return Rectangle{margin + (card_width + gap) * index, controls_top + 12, card_width, 65};
         };
-
         const auto volume = draw_control(font, card(0), "Volume", TextFormat("%.0f%%", filters.volume * 100),
                                          filters.volume, Slider::volume, active_slider, enabled);
         if (volume.editing) {
@@ -430,6 +429,36 @@ struct AudioUi::Impl {
             commands.try_push(CommandEvent{CommandType::LoadOrFilter, LoadOrFilterData{std::nullopt, filters}})) {
             filters_dirty = false;
         }
+    }
+
+    void draw_eq(const Font& font, float width, float top, bool enabled)
+    {
+        constexpr float gap = 11;
+        constexpr float margin = 14;
+        constexpr float range_db = 12;
+        const float card_width = (width - 2 * margin - 2 * gap) / 3;
+        const auto card = [&](int index) {
+            return Rectangle{margin + (card_width + gap) * index, top + 12, card_width, 65};
+        };
+
+        const auto band = [&](int index, float& gain, Slider slider, const char* label) {
+            const auto result = draw_control(font, card(index), label,
+                                             TextFormat("%+.1f dB", gain),
+                                             (std::clamp(gain, -range_db, range_db) + range_db) / (2 * range_db),
+                                             slider, active_slider, enabled,
+                                             false, true, gain != 0);
+            if (result.reset_clicked) {
+                set_filter(gain, 0);
+            }
+            if (result.editing) {
+                // Snap to 0.5 dB steps
+                set_filter(gain, std::round((result.position * 2 * range_db - range_db) * 2) / 2);
+            }
+        };
+
+        band(0, filters.eq_low_db, Slider::eq_low, "Bass 60 Hz");
+        band(1, filters.eq_mid_db, Slider::eq_mid, "Mid 1 kHz");
+        band(2, filters.eq_high_db, Slider::eq_high, "Treble 8 kHz");
     }
 
     void draw_transport(const Font& font, float width, float y, bool playing, bool enabled)
@@ -480,7 +509,9 @@ struct AudioUi::Impl {
 
         const float width = static_cast<float>(GetScreenWidth());
         const float height = static_cast<float>(GetScreenHeight());
-        const float controls_top = height - 90;
+        // Bottom row is the EQ; the filter row sits one card height above it
+        const float controls_top = height - 90 - 77;
+        const float eq_top = height - 90;
         const float transport_top = controls_top - 61;
 
         ClearBackground(background);
@@ -500,6 +531,7 @@ struct AudioUi::Impl {
         draw_transport(font, width, transport_top + 15, playing, has_selection && !picker.open);
         draw_scope(font, {49, 79, width - 68, transport_top - 103}, scope);
         draw_filters(font, width, controls_top, !picker.open);
+        draw_eq(font, width, eq_top, !picker.open);
         if (command_delayed) {
             draw_text(font, "Audio engine busy. Try again.", 52, transport_top - 42, 16, muted);
         }

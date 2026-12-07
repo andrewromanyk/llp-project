@@ -1,5 +1,6 @@
 #include "dsp.hpp"
 
+#include "eq_filter.hpp"
 #include "low_pass_filter.hpp"
 #include "resampler.hpp"
 #include "wav_decoder.hpp"
@@ -49,6 +50,12 @@ struct DspEngine::Impl
     AudioFrame hp_prev_out{};
     float hp_alpha = 1.0f;
 
+    // Fixed-center peaking EQ bands: bass / mid / treble
+    static constexpr double kEqFrequenciesHz[3] = {60.0, 1000.0, 8000.0};
+    static constexpr double kEqQ = 1.0;
+    EqBand eq_bands[3];
+    bool eq_enabled[3] = {false, false, false};
+
     // Smoothed gain actually applied to samples; chases filters.volume
     // to remove zipper noise on volume changes.
     float applied_volume = 1.0f;
@@ -62,6 +69,10 @@ struct DspEngine::Impl
         low_pass_filter.reset();
         hp_prev_in = {};
         hp_prev_out = {};
+        for (auto &band : eq_bands)
+        {
+            band.reset();
+        }
         applied_volume = std::max(0.0f, filters.volume);
     }
 
@@ -91,6 +102,20 @@ struct DspEngine::Impl
         const float hp_fc = std::clamp(filters.high_pass_hz, 1.0f, fs * 0.49f);
         const float hp_w = two_pi * hp_fc / fs;
         hp_alpha = (filters.high_pass_hz <= 20.0f) ? 1.0f : (1.0f / (1.0f + hp_w));
+
+        const float eq_gains[3] = {filters.eq_low_db, filters.eq_mid_db,
+                                   filters.eq_high_db};
+        for (size_t band = 0; band < 3; ++band)
+        {
+            eq_enabled[band] =
+                fs > 0.0f && eq_gains[band] != 0.0f &&
+                eq_bands[band].init(fs, kEqFrequenciesHz[band],
+                                    static_cast<double>(eq_gains[band]), kEqQ);
+            if (!eq_enabled[band])
+            {
+                eq_bands[band].reset();
+            }
+        }
     }
 
     bool configure_resampler(double position_seconds)
@@ -146,7 +171,10 @@ struct DspEngine::Impl
                 !std::isfinite(data.filters.speed) ||
                 !std::isfinite(data.filters.pitch) ||
                 !std::isfinite(data.filters.low_pass_hz) ||
-                !std::isfinite(data.filters.high_pass_hz))
+                !std::isfinite(data.filters.high_pass_hz) ||
+                !std::isfinite(data.filters.eq_low_db) ||
+                !std::isfinite(data.filters.eq_mid_db) ||
+                !std::isfinite(data.filters.eq_high_db))
             {
                 std::cerr << "DSP: Filter settings must be finite values.\n";
                 break;
@@ -334,6 +362,14 @@ struct DspEngine::Impl
                     hp_prev_out = AudioFrame{hp_l, hp_r};
                     left = hp_l;
                     right = hp_r;
+                }
+
+                for (size_t band = 0; band < 3; ++band)
+                {
+                    if (eq_enabled[band])
+                    {
+                        eq_bands[band].process(left, right);
+                    }
                 }
 
                 // ~3 ms one-pole gain ramp at 48 kHz removes zipper noise.

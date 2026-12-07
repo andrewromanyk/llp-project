@@ -24,6 +24,10 @@ struct FilterSettings {
     float pitch = 1.0f;
     float low_pass_hz = 20000.0f;
     float high_pass_hz = 20.0f;
+    // Fixed-center peaking bands: bass / mid / treble, in dB (-12..+12)
+    float eq_low_db = 0.0f;
+    float eq_mid_db = 0.0f;
+    float eq_high_db = 0.0f;
 };
 
 struct LoadOrFilterData {

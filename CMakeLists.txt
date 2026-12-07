@@ -22,6 +22,7 @@ set(SOURCES
     src/wav_decoder.cpp
     src/resampler.cpp
     src/low_pass_filter.cpp
+    src/eq_filter.cpp
 )
 
 # compile only the audio driver for the host OS
