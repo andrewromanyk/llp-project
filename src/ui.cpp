@@ -295,6 +295,10 @@ struct AudioUi::Impl {
     bool stopped = false;
     bool filters_dirty = false;
     bool command_delayed = false;
+    bool exporting_prev = false;
+    double export_finished_at = 0;
+    int last_export_result = 0;
+    std::string export_path;
 
     Impl(const DspEngine& engine, rigtorp::SPSCQueue<CommandEvent>& command_queue,
          rigtorp::SPSCQueue<VisualEvent>& visual_queue)
@@ -362,6 +366,17 @@ struct AudioUi::Impl {
             seek_position = 0;
             scope.clear();
         }
+    }
+
+    void start_export()
+    {
+        if (track != TrackState::loaded || dsp.is_exporting()) {
+            return;
+        }
+        MakeDirectory("exported");
+        export_path = std::string("exported/") +
+                      GetFileNameWithoutExt(selected_path.c_str()) + ".wav";
+        send({CommandType::Export, ExportData{export_path}});
     }
 
     void update_scope(bool playing)
@@ -499,7 +514,16 @@ struct AudioUi::Impl {
 
     void draw(const Font& font)
     {
-        handle_file_drop();
+        const bool exporting = dsp.is_exporting();
+        if (exporting_prev && !exporting) {
+            export_finished_at = GetTime();
+            last_export_result = static_cast<int>(dsp.get_export_result());
+        }
+        exporting_prev = exporting;
+
+        if (!exporting) {
+            handle_file_drop();
+        }
         const bool dsp_playing = dsp.is_playing();
         if (track == TrackState::waiting_for_playback && dsp_playing) {
             track = TrackState::loaded;
@@ -521,17 +545,33 @@ struct AudioUi::Impl {
 
         const bool has_selection = !selected_path.empty();
         const char* filename = has_selection ? GetFileName(selected_path.c_str()) : "Drop a WAV file here";
-        BeginScissorMode(20, 18, static_cast<int>(width - 172), 27);
+        BeginScissorMode(20, 18, static_cast<int>(width - 260), 27);
         draw_text(font, filename, 20, 18, 22, has_selection ? text : muted);
         EndScissorMode();
-        if (draw_button(font, {width - 137, 12, 118, 34}, "Open WAV", false, !picker.open)) {
+        if (draw_button(font, {width - 225, 12, 78, 34}, "Export", false,
+                        track == TrackState::loaded && !exporting && !picker.open)) {
+            start_export();
+        }
+        if (draw_button(font, {width - 137, 12, 118, 34}, "Open WAV", false,
+                        !picker.open && !exporting)) {
             open_wav_picker(picker);
         }
 
-        draw_transport(font, width, transport_top + 15, playing, has_selection && !picker.open);
+        draw_transport(font, width, transport_top + 15, playing,
+                       has_selection && !picker.open && !exporting);
         draw_scope(font, {49, 79, width - 68, transport_top - 103}, scope);
-        draw_filters(font, width, controls_top, !picker.open);
-        draw_eq(font, width, eq_top, !picker.open);
+        draw_filters(font, width, controls_top, !picker.open && !exporting);
+        draw_eq(font, width, eq_top, !picker.open && !exporting);
+        if (exporting) {
+            const auto status = TextFormat("Exporting... %d%%",
+                                           static_cast<int>(dsp.get_export_progress() * 100));
+            draw_text(font, status, 52, transport_top - 42, 16, muted);
+        } else if (GetTime() - export_finished_at < 5 && last_export_result != 0) {
+            const char* status = last_export_result == static_cast<int>(DspEngine::ExportResult::Success)
+                                     ? TextFormat("Exported to %s", export_path.c_str())
+                                     : "Export failed";
+            draw_text(font, status, 52, transport_top - 42, 16, muted);
+        }
         if (command_delayed) {
             draw_text(font, "Audio engine busy. Try again.", 52, transport_top - 42, 16, muted);
         }

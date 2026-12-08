@@ -8,6 +8,9 @@
 
 class DspEngine {
 public:
+    // Result of the most recent export request, sticky until the next one.
+    enum class ExportResult { None, Success, Failed };
+
     DspEngine();
     ~DspEngine();
 
@@ -19,6 +22,11 @@ public:
     bool is_playing() const;
     double get_position_seconds() const;
     double get_duration_seconds() const;
+
+    // Export status, polled by the UI while an Export command is in flight.
+    bool is_exporting() const;
+    float get_export_progress() const;
+    ExportResult get_export_result() const;
 
 private:
     struct Impl;

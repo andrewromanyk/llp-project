@@ -15,7 +15,8 @@ enum class CommandType {
     Pause,
     Toggle,
     Stop,
-    Seek
+    Seek,
+    Export
 };
 
 struct FilterSettings {
@@ -39,9 +40,13 @@ struct SeekData {
     double position_seconds = 0.0;
 };
 
+struct ExportData {
+    std::string path;
+};
+
 struct CommandEvent {
     CommandType type{};
-    std::variant<std::monostate, LoadOrFilterData, SeekData> data{};
+    std::variant<std::monostate, LoadOrFilterData, SeekData, ExportData> data{};
 };
 
 constexpr size_t AUDIO_BLOCK_FRAMES = 256;

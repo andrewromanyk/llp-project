@@ -4,6 +4,7 @@
 #include "low_pass_filter.hpp"
 #include "resampler.hpp"
 #include "wav_decoder.hpp"
+#include "wav_encoder.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -63,6 +64,18 @@ struct DspEngine::Impl
     bool has_pending_block = false;
     bool finish_after_pending = false;
     AudioEvent pending_block{};
+    size_t pending_block_frames = 0;
+
+    // Offline export: renders the whole track with current settings without
+    // touching the audio queue. Runs on the DSP worker thread; all other
+    // commands are ignored while active.
+    std::atomic<bool> exporting{false};
+    std::atomic<float> export_progress{0.0f};
+    std::atomic<DspEngine::ExportResult> export_result{DspEngine::ExportResult::None};
+    std::string export_path;
+    std::vector<AudioFrame> export_frames;
+    size_t expected_export_frames = 0;
+    double export_resume_position = 0.0;
 
     void reset_filter_state()
     {
@@ -157,6 +170,13 @@ struct DspEngine::Impl
 
     void process_command(const CommandEvent &cmd)
     {
+        // An in-flight export owns the render state end to end; defer
+        // everything else until it finishes.
+        if (exporting.load(std::memory_order_relaxed))
+        {
+            return;
+        }
+
         switch (cmd.type)
         {
         case CommandType::LoadOrFilter:
@@ -279,6 +299,47 @@ struct DspEngine::Impl
             }
             break;
         }
+        case CommandType::Export:
+        {
+            if (!std::holds_alternative<ExportData>(cmd.data) ||
+                source_frame_count == 0)
+            {
+                break;
+            }
+            const auto &data = std::get<ExportData>(cmd.data);
+            if (data.path.empty())
+            {
+                break;
+            }
+
+            playing.store(false, std::memory_order_relaxed);
+            export_resume_position =
+                source.sample_rate > 0
+                    ? read_pos / static_cast<double>(source.sample_rate)
+                    : 0.0;
+            if (!configure_resampler(0.0))
+            {
+                playing.store(true, std::memory_order_relaxed);
+                break;
+            }
+            export_path = data.path;
+            export_frames.clear();
+            const double rate =
+                std::clamp(static_cast<double>(filters.speed), 0.1, 4.0) *
+                std::clamp(static_cast<double>(filters.pitch), 0.1, 4.0);
+            const double duration =
+                duration_seconds.load(std::memory_order_relaxed);
+            expected_export_frames = static_cast<size_t>(
+                duration * output_sample_rate / rate);
+            export_frames.reserve(expected_export_frames +
+                                  AUDIO_BLOCK_FRAMES);
+            reset_filter_state();
+            export_progress.store(0.0f, std::memory_order_relaxed);
+            export_result.store(DspEngine::ExportResult::None,
+                                std::memory_order_relaxed);
+            exporting.store(true, std::memory_order_release);
+            break;
+        }
         }
     }
 
@@ -291,6 +352,7 @@ struct DspEngine::Impl
         {
             playing.store(false, std::memory_order_relaxed);
             has_pending_block = true;
+            pending_block_frames = 0;
             return;
         }
 
@@ -398,6 +460,7 @@ struct DspEngine::Impl
                                    ? read_pos / static_cast<double>(source.sample_rate)
                                    : 0.0;
         position_seconds.store(pos_sec, std::memory_order_relaxed);
+        pending_block_frames = output_position;
         has_pending_block = true;
     }
 };
@@ -431,7 +494,57 @@ void DspEngine::start(rigtorp::SPSCQueue<CommandEvent> &cmd_in_queue,
                 impl_->process_command(cmd);
             }
 
-            // 2. Produce and push audio blocks if playing
+            // 2. Offline export: render blocks as fast as the CPU allows
+            if (impl_->exporting.load(std::memory_order_relaxed)) {
+                if (!impl_->has_pending_block) {
+                    impl_->generate_next_block();
+                }
+                impl_->export_frames.insert(
+                    impl_->export_frames.end(),
+                    impl_->pending_block.frames.begin(),
+                    impl_->pending_block.frames.begin() +
+                        static_cast<long>(impl_->pending_block_frames));
+                impl_->has_pending_block = false;
+
+                if (impl_->expected_export_frames > 0) {
+                    const float progress = std::min(
+                        1.0f,
+                        static_cast<float>(impl_->export_frames.size()) /
+                            static_cast<float>(impl_->expected_export_frames));
+                    impl_->export_progress.store(progress,
+                                                 std::memory_order_relaxed);
+                }
+
+                // Zero-frame block without end-of-track: resampler stalled.
+                const bool stalled = impl_->pending_block_frames == 0 &&
+                                     !impl_->finish_after_pending;
+                if (impl_->finish_after_pending || stalled) {
+                    impl_->finish_after_pending = false;
+                    const bool ok = !stalled && WavEncoder::write(
+                        impl_->export_path, impl_->output_sample_rate,
+                        impl_->export_frames);
+                    if (!ok) {
+                        std::cerr << "DSP: Failed to write exported WAV.\n";
+                    }
+
+                    // Restore playback state at the position we left off
+                    impl_->configure_resampler(impl_->export_resume_position);
+                    impl_->reset_filter_state();
+                    impl_->position_seconds.store(
+                        impl_->export_resume_position,
+                        std::memory_order_relaxed);
+                    impl_->export_frames.clear();
+                    impl_->export_frames.shrink_to_fit();
+                    impl_->export_result.store(
+                        ok ? DspEngine::ExportResult::Success
+                           : DspEngine::ExportResult::Failed,
+                        std::memory_order_relaxed);
+                    impl_->exporting.store(false, std::memory_order_release);
+                }
+                continue;
+            }
+
+            // 3. Produce and push audio blocks if playing
             if (impl_->playing.load(std::memory_order_relaxed)) {
                 if (!impl_->has_pending_block) {
                     impl_->generate_next_block();
@@ -478,4 +591,20 @@ double DspEngine::get_position_seconds() const
 double DspEngine::get_duration_seconds() const
 {
     return impl_ ? impl_->duration_seconds.load(std::memory_order_relaxed) : 0.0;
+}
+
+bool DspEngine::is_exporting() const
+{
+    return impl_ && impl_->exporting.load(std::memory_order_relaxed);
+}
+
+float DspEngine::get_export_progress() const
+{
+    return impl_ ? impl_->export_progress.load(std::memory_order_relaxed) : 0.0f;
+}
+
+DspEngine::ExportResult DspEngine::get_export_result() const
+{
+    return impl_ ? impl_->export_result.load(std::memory_order_relaxed)
+                 : DspEngine::ExportResult::None;
 }

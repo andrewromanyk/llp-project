@@ -20,6 +20,7 @@ set(SOURCES
     src/dsp.cpp
     src/ui.cpp
     src/wav_decoder.cpp
+    src/wav_encoder.cpp
     src/resampler.cpp
     src/low_pass_filter.cpp
     src/eq_filter.cpp
