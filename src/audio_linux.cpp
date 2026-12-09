@@ -50,7 +50,7 @@ bool AudioDevice::init(uint32_t sample_rate, size_t buffer_frames) {
         return false;
     }
 
-    // Interleaved stereo signed 16-bit little-endian
+    // interleaved stereo signed 16-bit little-endian
     snd_pcm_hw_params_set_access(impl_->pcm, hw_params, SND_PCM_ACCESS_RW_INTERLEAVED);
     snd_pcm_hw_params_set_format(impl_->pcm, hw_params, SND_PCM_FORMAT_S16_LE);
     snd_pcm_hw_params_set_channels(impl_->pcm, hw_params, 2);
@@ -61,7 +61,7 @@ bool AudioDevice::init(uint32_t sample_rate, size_t buffer_frames) {
     snd_pcm_uframes_t period_size = buffer_frames;
     snd_pcm_hw_params_set_period_size_near(impl_->pcm, hw_params, &period_size, 0);
 
-    // Buffer size of 4 periods for safety cushion
+    // Buffer size of 4 periods for safety reasons
     snd_pcm_uframes_t buffer_size = period_size * 4;
     snd_pcm_hw_params_set_buffer_size_near(impl_->pcm, hw_params, &buffer_size);
 
@@ -73,12 +73,11 @@ bool AudioDevice::init(uint32_t sample_rate, size_t buffer_frames) {
         return false;
     }
 
-    // 2. Software parameters
     snd_pcm_sw_params_t* sw_params = nullptr;
     snd_pcm_sw_params_alloca(&sw_params);
     snd_pcm_sw_params_current(impl_->pcm, sw_params);
 
-    // Auto-start playback once a full period is written
+    // autostart playback once a full period is written
     snd_pcm_sw_params_set_start_threshold(impl_->pcm, sw_params, period_size);
     snd_pcm_sw_params_set_avail_min(impl_->pcm, sw_params, period_size);
 
@@ -133,7 +132,6 @@ void AudioDevice::start(rigtorp::SPSCQueue<AudioEvent>& audio_in_queue, rigtorp:
                 impl_->pcm_buffer.fill(0);
             }
 
-            // Write interleaved stereo frames to ALSA
             snd_pcm_sframes_t written = snd_pcm_writei(impl_->pcm, pcm_data, frames);
             if (written < 0) {
                 written = snd_pcm_recover(impl_->pcm, static_cast<int>(written), 1);

@@ -5,3 +5,5 @@
 /.vscode/
 /package/
 *.zip
+/exported
+/exported/**
